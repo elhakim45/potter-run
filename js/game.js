@@ -35,6 +35,7 @@ const MOVE = { [JUMP]: 'jump', [LEFT]: 'left', [RIGHT]: 'right', [SPELL]: 'spell
 const BURN = 1.7, AGAIN = 2.4; // seconds the dragon breathes fire, and seconds of warning before he does it again
 
 const DUCK_TIME = 0.8, DUCK_LONGEST = 3; // seconds a duck lasts at least, and at most while he stays low
+const JOG = 0.3; // fraction of top speed he keeps by himself; running on the spot adds the rest
 const SHIELD_TIME = 2.2, SHIELD_LONGEST = 6, SHIELD_REST = 2.5;
 const BIG_FIRE = { flash: 1.4, warn: 2.2 }; // the mirror flashes first, then the dragon swoops over
 const PROTEGO_STARS = 8;
@@ -783,37 +784,44 @@ export class Game {
 
   setStill(on) { if (this.still !== on) { this.still = on; this.events.still(on); } }
 
-  // Only running moves the world. energy is 0 for somebody who stands still.
+  // He always jogs gently while a player is present. Running on the spot adds speed on top:
+  // energy is 0 for somebody who stands still and rises towards 1 as the running gets faster.
   stepRun(dt) {
     if (this.flight) { this.stepFlight(dt); return; }
     const here = this.players.filter((p) => !p.absent);
     const best = Math.max(0, ...here.map((p) => p.energy)), mean = here.reduce((s, p) => s + p.energy, 0) / (here.length || 1);
     const effort = best * 0.6 + mean * 0.4, tripping = Math.max(...this.players.map((p) => p.stumble));
     this.coast = Math.max(0, this.coast - dt);
-    // A jump always carries him forward, so jumping from a standstill clears what is ahead.
-    const carried = this.coast > 0 || here.some((p) => p.y > 0 || p.duckT > 0), going = effort > 0.05 || carried;
-    const want = going ? this.topSpeed * (0.42 + 0.58 * Math.max(effort, carried ? 0.6 : 0)) * (1 - tripping * 0.3) : 0;
-    this.speed = damp(this.speed, want, going ? (want > this.speed ? 3.6 : 2.6) : 7, dt);
-    if (!going && this.speed < 0.2) this.speed = 0;
+    // A jump always carries him forward, so jumping from the gentle jog clears what is ahead.
+    const present = here.length > 0, running = effort > 0.05;
+    const carried = this.coast > 0 || here.some((p) => p.y > 0 || p.duckT > 0), going = present;
+    const boost = Math.max(effort, carried ? 0.6 : 0);
+    const want = present ? this.topSpeed * (JOG + (1 - JOG) * boost) * (1 - tripping * 0.3) : 0;
+    this.speed = damp(this.speed, want, present ? (want > this.speed ? 3.6 : 2.6) : 7, dt);
+    if (!present && this.speed < 0.2) this.speed = 0;
     this.time += dt * Math.min(1, this.speed / this.topSpeed);
     if (going) { this.ran += dt; this.usual = damp(this.usual, this.speed, 0.25, dt); }
     this.advance(dt);
     if (this.flights.length && this.dist > this.flights[0].from && !this.attack) { this.takeOff(this.flights.shift()); return; }
 
-    if (going) {
+    if (running || carried) {
       this.idle = 0;
-      this.gap = Math.min(this.farthest, this.gap + dt * 0.022 * effort);
+      this.gap = Math.min(this.farthest, this.gap + dt * 0.022 * Math.max(effort, carried ? 0.6 : 0));
+    } else if (present) {
+      // The gentle jog keeps him moving, but the dragon slowly comes closer until he runs.
+      this.idle += dt;
+      this.gap = Math.max(Math.min(this.gap, 0.3), this.gap - dt * 0.02);
+      if (this.idle > 6 && !this.attack) this.voice.say('run', { gap: 12 });
     } else {
-      // The dragon comes to have a look, but waiting never costs a heart.
+      // Nobody is in the picture: wait where he is, and waiting never costs a heart.
       this.idle += dt;
       this.gap = Math.max(Math.min(this.gap, 0.3), this.gap - dt * 0.05);
-      if (this.idle > 1.4 && !this.attack) this.voice.say('start', { gap: this.idle < 20 ? 9 : 20 });
     }
-    this.setStill(this.idle > 0.6);
+    this.setStill(present && !running && !carried && this.idle > 4);
     if (this.dist >= this.goal) { this.finish('castle'); return; }
     if (this.mode !== 'run') return;
     if (!this.nearSaid && this.goal - this.dist < 95) this.nearSaid = this.voice.say('near');
-    this.audio.setChase(this.attack ? 1 : this.still ? 0.15 : clamp(0.25 + (1 - this.gap) * 0.9, 0, 1));
+    this.audio.setChase(this.attack ? 1 : clamp(0.25 + (1 - this.gap) * 0.9, 0, 1));
 
     if (this.attackAt !== null && this.dist > this.attackAt) this.startAttack();
     this.nextRoar -= dt;
@@ -1147,7 +1155,7 @@ export class Game {
     if (o?.spec.kind === 'high' && ![o, p.slide, p.under].includes(this.nextIn(p))) return null; // something closer comes first
     if (o) return { move: { tall: sideStep, low: () => JUMP, high: () => DUCK }[o.spec.kind](), key: o, left: near(o) };
     // Enchanted crates further away: time to cast, and still time to step aside if that fails
-    if (p.charge < 1 || p.bolt || this.still) return null;
+    if (p.charge < 1 || p.bolt) return null;
     const next = this.obstacles.find((x) => !x.gone && !x.judged.has(p.i) && covers(x, p.lane) && near(x) > 0);
     return next?.name === 'crates' && near(next) < SPELL_LEAD ? { move: SPELL, key: next, left: near(next) } : null;
   }

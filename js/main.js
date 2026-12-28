@@ -478,9 +478,9 @@ game.events.cue = (i, move) => {
   el.hidden = false;
   $('place').classList.remove('show');
 };
-// Shown while nobody runs. Kak Sihir says it too.
+// Shown while nobody runs: he still jogs gently, and running makes him faster. Kak Sihir says it too.
 game.events.still = (on) => {
-  $('still').textContent = withCamera ? 'Lari di tempat untuk maju!' : settings.count === 2 ? 'Tahan ↑ atau W untuk lari!' : 'Tahan ↑ untuk lari!';
+  $('still').textContent = withCamera ? 'Lari di tempat supaya lebih cepat!' : settings.count === 2 ? 'Tahan ↑ atau W supaya lebih cepat!' : 'Tahan ↑ supaya lebih cepat!';
   $('still').hidden = !on;
   if (on) $('place').classList.remove('show');
 };
